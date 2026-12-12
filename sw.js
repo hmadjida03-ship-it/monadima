@@ -2,6 +2,7 @@ const CACHE_NAME = "munadhama-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
+  "./app.css",
   "./manifest.webmanifest",
   "./icon.svg"
 ];
