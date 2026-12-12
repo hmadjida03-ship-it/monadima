@@ -3312,8 +3312,9 @@
         renderDailyNotificationSettings();
         showToast('🔔 تم تفعيل الإشعار اليومي');
       } catch (error) {
+        const failedStage = status.textContent;
         const message = error instanceof TypeError && error.message === 'Failed to fetch'
-          ? 'انقطع الاتصال أثناء المرحلة الموضّحة أعلاه. تأكدي من الإنترنت، ثم أعيدي المحاولة.'
+          ? `انقطع الاتصال أثناء: ${failedStage} تأكدي من الإنترنت، ثم أعيدي المحاولة.`
           : error.message;
         status.textContent = message;
         showToast(`⚠️ ${message}`);
