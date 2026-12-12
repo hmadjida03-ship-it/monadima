@@ -3221,9 +3221,12 @@
       }
     }
 
-    async function getVapidPublicKey() {
+    async function getVapidPublicKey(accessToken) {
       const response = await fetch(`${SUPABASE_URL}/functions/v1/super-action`, {
-        headers: { apikey: SUPABASE_PUBLISHABLE_KEY }
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${accessToken}`
+        }
       });
       const result = await readSupabaseJson(response);
       if (!response.ok || !result.publicKey) {
@@ -3266,12 +3269,14 @@
     }
 
     async function toggleDailyNotifications() {
+      const status = document.getElementById('notification-status');
       try {
         if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
           throw new Error('الإشعارات غير مدعومة في هذا المتصفح. ثبّتي التطبيق وجرّبي متصفحاً حديثاً.');
         }
 
         if (appState.notificationsEnabled) {
+          status.textContent = 'جارٍ إيقاف الإشعار...';
           await savePushSubscription(false);
           appState.notificationsEnabled = false;
           saveState();
@@ -3287,25 +3292,31 @@
           throw new Error('اسمحي بالإشعارات من إعدادات المتصفح ثم حاولي مجدداً.');
         }
 
+        status.textContent = 'جارٍ تجهيز جلسة الإشعارات...';
         const session = await getSupabaseAnonymousSession();
         const registration = await navigator.serviceWorker.ready;
         let subscription = await registration.pushManager.getSubscription();
         if (!subscription) {
-          const publicKey = await getVapidPublicKey();
+          status.textContent = 'جارٍ الاتصال بخدمة الإشعارات...';
+          const publicKey = await getVapidPublicKey(session.access_token);
           subscription = await registration.pushManager.subscribe({
             userVisibleOnly: true,
             applicationServerKey: decodeVapidPublicKey(publicKey)
           });
         }
 
+        status.textContent = 'جارٍ حفظ إعداد الإشعار...';
         await savePushSubscription(true, session);
         appState.notificationsEnabled = true;
         saveState();
         renderDailyNotificationSettings();
         showToast('🔔 تم تفعيل الإشعار اليومي');
       } catch (error) {
-        document.getElementById('notification-status').textContent = error.message;
-        showToast(`⚠️ ${error.message}`);
+        const message = error instanceof TypeError && error.message === 'Failed to fetch'
+          ? 'انقطع الاتصال أثناء المرحلة الموضّحة أعلاه. تأكدي من الإنترنت، ثم أعيدي المحاولة.'
+          : error.message;
+        status.textContent = message;
+        showToast(`⚠️ ${message}`);
       }
     }
 
