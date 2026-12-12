@@ -498,6 +498,21 @@
         <button onclick="openDomainModal('self')" class="px-3 py-2 rounded-xl text-xs font-bold chip-soft">فتح ←</button>
       </section>
 
+      <section class="card-surface p-4 space-y-3">
+        <div>
+          <h3 class="text-sm font-extrabold">🔔 إشعار يومي</h3>
+          <p id="notification-status" class="text-xs mt-1" role="status" aria-live="polite" style="color: var(--text-muted);">اختاري وقتاً يصلك فيه تذكير يومي.</p>
+        </div>
+        <label for="notification-time" class="block text-xs font-bold">وقت التذكير</label>
+        <input type="time" id="notification-time" value="09:00"
+          class="w-full px-3 py-3 rounded-xl border text-base font-bold bg-gray-50"
+          onchange="updateDailyNotificationTime(this.value)" />
+        <button id="notification-toggle" onclick="toggleDailyNotifications()"
+          class="w-full py-3.5 btn-primary text-sm shadow">
+          🔔 تفعيل الإشعار اليومي
+        </button>
+      </section>
+
       <section class="card-surface p-4 space-y-2.5">
         <h3 class="text-sm font-extrabold">🔔 التذكيرات</h3>
         <div id="reminders-list" class="space-y-2"></div>
@@ -1089,6 +1104,9 @@
     const STORAGE_KEY = 'munadhama_full_v2';
     const LEGACY_KEY = 'munadhama_full_v1';
     const SPACED_INTERVALS = [1, 3, 7, 14, 30];
+    const SUPABASE_URL = 'https://dytegaiajlaqoypxbcpw.supabase.co';
+    const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_OQEBby4LLvty9hDUuhp2hA_MUK02rWV';
+    const SUPABASE_SESSION_KEY = 'munadhama_supabase_session';
 
     function getLocalISODate(d = new Date()) {
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1135,6 +1153,8 @@
         { id: 1, text: 'شرب الماء 💧', done: false },
         { id: 2, text: 'أذكار المساء 🌙', done: false }
       ],
+      notificationsEnabled: false,
+      notificationTime: '09:00',
       studyData: {
         examDate: '',
         weeklyPlan: { 'السبت': '', 'الأحد': '', 'الإثنين': '', 'الثلاثاء': '', 'الأربعاء': '', 'الخميس': '', 'الجمعة': '' },
@@ -1387,6 +1407,7 @@
       renderDomainsGrid();
       renderCycleSummary();
       renderReminders();
+      renderDailyNotificationSettings();
       checkDueReviewsBanner();
       renderReports();
     }
@@ -3121,6 +3142,179 @@
       `).join('');
     }
 
+    function renderDailyNotificationSettings() {
+      const timeInput = document.getElementById('notification-time');
+      const status = document.getElementById('notification-status');
+      const button = document.getElementById('notification-toggle');
+      if (!timeInput || !status || !button) return;
+
+      timeInput.value = appState.notificationTime || '09:00';
+      button.textContent = appState.notificationsEnabled
+        ? '🔕 إيقاف الإشعار اليومي'
+        : '🔔 تفعيل الإشعار اليومي';
+      status.textContent = appState.notificationsEnabled
+        ? `مفعّل كل يوم على ${appState.notificationTime || '09:00'}`
+        : 'اختاري وقتاً يصلك فيه تذكير يومي.';
+    }
+
+    async function getSupabaseAnonymousSession() {
+      let session;
+      try {
+        session = JSON.parse(localStorage.getItem(SUPABASE_SESSION_KEY) || 'null');
+      } catch {
+        localStorage.removeItem(SUPABASE_SESSION_KEY);
+      }
+
+      if (session?.access_token && session?.refresh_token && session.expires_at * 1000 > Date.now() + 60000) {
+        return session;
+      }
+
+      const headers = {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        'Content-Type': 'application/json'
+      };
+      let response;
+      if (session?.refresh_token) {
+        response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ refresh_token: session.refresh_token })
+        });
+      } else {
+        response = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ data: { app: 'munadhama' } })
+        });
+      }
+
+      const result = await response.json();
+      if (!response.ok || !result.access_token || !result.refresh_token || !result.user?.id) {
+        throw new Error(result.msg || result.message || 'تعذر إنشاء جلسة الإشعارات. تأكدي من تفعيل anonymous sign-ins في Supabase.');
+      }
+
+      const nextSession = {
+        access_token: result.access_token,
+        refresh_token: result.refresh_token,
+        user_id: result.user.id,
+        expires_at: result.expires_at || Math.floor(Date.now() / 1000) + (result.expires_in || 3600)
+      };
+      localStorage.setItem(SUPABASE_SESSION_KEY, JSON.stringify(nextSession));
+      return nextSession;
+    }
+
+    function decodeVapidPublicKey(value) {
+      const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+      return Uint8Array.from(raw, char => char.charCodeAt(0));
+    }
+
+    async function getVapidPublicKey() {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/daily-push`, {
+        headers: { apikey: SUPABASE_PUBLISHABLE_KEY }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.publicKey) {
+        throw new Error(result.error || 'خدمة الإشعارات غير مهيأة في Supabase بعد.');
+      }
+      return result.publicKey;
+    }
+
+    async function savePushSubscription(enabled, existingSession = null) {
+      const session = existingSession || await getSupabaseAnonymousSession();
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (!subscription) throw new Error('لم يتم إنشاء اشتراك الإشعارات.');
+      const keys = subscription.toJSON().keys;
+      const payload = {
+        user_id: session.user_id,
+        endpoint: subscription.endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        notify_time: appState.notificationTime || '09:00',
+        enabled,
+        last_sent_on: null
+      };
+      const query = new URLSearchParams({ on_conflict: 'endpoint' });
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?${query}`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || 'تعذر حفظ إعداد الإشعار في Supabase.');
+      }
+    }
+
+    async function toggleDailyNotifications() {
+      try {
+        if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+          throw new Error('الإشعارات غير مدعومة في هذا المتصفح. ثبّتي التطبيق وجرّبي متصفحاً حديثاً.');
+        }
+
+        if (appState.notificationsEnabled) {
+          await savePushSubscription(false);
+          appState.notificationsEnabled = false;
+          saveState();
+          renderDailyNotificationSettings();
+          showToast('تم إيقاف الإشعار اليومي');
+          return;
+        }
+
+        const permission = Notification.permission === 'default'
+          ? await Notification.requestPermission()
+          : Notification.permission;
+        if (permission !== 'granted') {
+          throw new Error('اسمحي بالإشعارات من إعدادات المتصفح ثم حاولي مجدداً.');
+        }
+
+        const session = await getSupabaseAnonymousSession();
+        const registration = await navigator.serviceWorker.ready;
+        let subscription = await registration.pushManager.getSubscription();
+        if (!subscription) {
+          const publicKey = await getVapidPublicKey();
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: decodeVapidPublicKey(publicKey)
+          });
+        }
+
+        await savePushSubscription(true, session);
+        appState.notificationsEnabled = true;
+        saveState();
+        renderDailyNotificationSettings();
+        showToast('🔔 تم تفعيل الإشعار اليومي');
+      } catch (error) {
+        document.getElementById('notification-status').textContent = error.message;
+        showToast(`⚠️ ${error.message}`);
+      }
+    }
+
+    async function updateDailyNotificationTime(value) {
+      if (!/^\d{2}:\d{2}$/.test(value)) return;
+      appState.notificationTime = value;
+      saveState();
+      if (!appState.notificationsEnabled) {
+        renderDailyNotificationSettings();
+        return;
+      }
+
+      try {
+        await savePushSubscription(true);
+        renderDailyNotificationSettings();
+      } catch (error) {
+        document.getElementById('notification-status').textContent = error.message;
+        showToast(`⚠️ ${error.message}`);
+      }
+    }
+
     function addReminder() {
       const inp = document.getElementById('new-reminder-text');
       const text = inp.value.trim();
@@ -3425,7 +3619,9 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker.register("./sw.js").catch(error => {
+          console.error("Service worker registration failed:", error);
+        });
       });
     }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "munadhama-v1";
+const CACHE_NAME = "munadhama-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -38,4 +38,31 @@ self.addEventListener("fetch", event => {
         return cached || caches.match("./index.html");
       }))
   );
+});
+
+self.addEventListener("push", event => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { body: event.data?.text() };
+  }
+
+  event.waitUntil(self.registration.showNotification(payload.title || "منظّمة", {
+    body: payload.body || "حان وقت تذكيرك اليومي 🌸",
+    icon: "./icon.svg",
+    badge: "./icon.svg",
+    data: { url: payload.url || "./" }
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const targetUrl = new URL(event.notification.data?.url || "./", self.registration.scope).href;
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const existing = clients.find(client => client.url === targetUrl);
+    if (existing) return existing.focus();
+    return self.clients.openWindow(targetUrl);
+  })());
 });
