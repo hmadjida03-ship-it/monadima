@@ -1,4 +1,4 @@
-const CACHE_NAME = "munadhama-v2";
+const CACHE_NAME = "munadhama-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -26,17 +26,26 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
+  const requestUrl = new URL(event.request.url);
+  if (requestUrl.origin !== self.location.origin) return;
 
   event.respondWith(
     fetch(event.request)
-      .then(response => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+      .then(async response => {
+        if (response.ok && response.type === "basic") {
+          await caches.open(CACHE_NAME).then(cache => cache.put(event.request, response.clone()));
+        }
         return response;
       })
-      .catch(() => caches.match(event.request).then(cached => {
-        return cached || caches.match("./index.html");
-      }))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === "navigate") {
+          const appShell = await caches.match("./index.html");
+          if (appShell) return appShell;
+        }
+        return Response.error();
+      })
   );
 });
 

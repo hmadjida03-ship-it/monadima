@@ -3188,7 +3188,7 @@
         });
       }
 
-      const result = await response.json();
+      const result = await readSupabaseJson(response);
       if (!response.ok || !result.access_token || !result.refresh_token || !result.user?.id) {
         throw new Error(result.msg || result.message || 'تعذر إنشاء جلسة الإشعارات. تأكدي من تفعيل anonymous sign-ins في Supabase.');
       }
@@ -3209,11 +3209,23 @@
       return Uint8Array.from(raw, char => char.charCodeAt(0));
     }
 
+    async function readSupabaseJson(response) {
+      const body = await response.text();
+      try {
+        return JSON.parse(body);
+      } catch {
+        if (body.trimStart().startsWith('<')) {
+          throw new Error('وصلت صفحة HTML بدل رد Supabase. حدّثي التطبيق وأعيدي المحاولة؛ إذا استمر الخطأ تحققي من نشر daily-push.');
+        }
+        throw new Error('رد Supabase غير صالح. تحققي من إعداد المشروع ثم حاولي مجدداً.');
+      }
+    }
+
     async function getVapidPublicKey() {
       const response = await fetch(`${SUPABASE_URL}/functions/v1/daily-push`, {
         headers: { apikey: SUPABASE_PUBLISHABLE_KEY }
       });
-      const result = await response.json();
+      const result = await readSupabaseJson(response);
       if (!response.ok || !result.publicKey) {
         throw new Error(result.error || 'خدمة الإشعارات غير مهيأة في Supabase بعد.');
       }
@@ -3248,7 +3260,7 @@
         body: JSON.stringify(payload)
       });
       if (!response.ok) {
-        const error = await response.json();
+        const error = await readSupabaseJson(response);
         throw new Error(error.message || 'تعذر حفظ إعداد الإشعار في Supabase.');
       }
     }
