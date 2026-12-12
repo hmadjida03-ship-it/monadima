@@ -1,8 +1,15 @@
-'<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#C48B82" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="منظّمة" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
   <title>منظّمة — نظام التوازن اليومي للمرأة</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,6 +45,10 @@
       padding: 0;
       transition: background-color 0.25s ease, color 0.25s ease;
       overflow-x: hidden;
+    }
+
+    .hidden {
+      display: none !important;
     }
 
     input, select, textarea {
@@ -192,6 +203,12 @@
   </style>
 </head>
 <body>
+
+  <button id="pwa-install-button"
+    class="hidden no-print"
+    style="position: fixed; left: 12px; bottom: 106px; z-index: 45; padding: 10px 14px; border: 0; border-radius: 999px; background: #995F56; color: #fff; box-shadow: 0 8px 24px rgba(153,95,86,.28); font-family: 'Cairo', sans-serif; font-size: 12px; font-weight: 800;">
+    تحميل التطبيق ⬇
+  </button>
 
   <!-- 1. شاشة تسجيل الدخول الدائمة واختيار الجوانب -->
   <div id="login-screen" class="min-h-screen flex items-center justify-center p-4 no-print"
@@ -3402,6 +3419,45 @@
       setTimeout(() => {
         if (toast.parentNode) toast.remove();
       }, 2400);
+    }
+  </script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
+    const installButton = document.getElementById("pwa-install-button");
+    let deferredInstallPrompt = null;
+    const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      installButton.classList.remove("hidden");
+    });
+
+    installButton.addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        installButton.classList.add("hidden");
+        return;
+      }
+
+      if (isAppleMobile) {
+        alert("لتثبيت منظّمة: افتحي مشاركة Safari، ثم اختاري «إضافة إلى الشاشة الرئيسية».");
+      }
+    });
+
+    window.addEventListener("appinstalled", () => {
+      installButton.classList.add("hidden");
+    });
+
+    if (isAppleMobile && !navigator.standalone) {
+      installButton.classList.remove("hidden");
     }
   </script>
 </body>
