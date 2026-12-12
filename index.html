@@ -3215,14 +3215,14 @@
         return JSON.parse(body);
       } catch {
         if (body.trimStart().startsWith('<')) {
-          throw new Error('وصلت صفحة HTML بدل رد Supabase. حدّثي التطبيق وأعيدي المحاولة؛ تحققي أن Function المنشورة اسمها super-action.');
+          throw new Error('وصلت صفحة HTML بدل رد Supabase. حدّثي التطبيق وأعيدي المحاولة؛ تحققي أن Function المنشورة اسمها daily-push.');
         }
         throw new Error('رد Supabase غير صالح. تحققي من إعداد المشروع ثم حاولي مجدداً.');
       }
     }
 
     async function getVapidPublicKey(accessToken) {
-      const response = await fetch(`${SUPABASE_URL}/functions/v1/super-action`, {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/daily-push`, {
         headers: {
           apikey: SUPABASE_PUBLISHABLE_KEY,
           Authorization: `Bearer ${accessToken}`

@@ -11,7 +11,7 @@
    supabase login
    supabase link --project-ref dytegaiajlaqoypxbcpw
    supabase db push
-   supabase functions deploy super-action --no-verify-jwt
+   supabase functions deploy daily-push --no-verify-jwt
    ```
 
 3. أنشئوا قيمة عشوائية طويلة لـ `CRON_SECRET` وأضيفوها كـ Edge Function Secret:
@@ -32,7 +32,7 @@
      '* * * * *',
      $job$
        select net.http_post(
-         url := 'https://dytegaiajlaqoypxbcpw.supabase.co/functions/v1/super-action',
+         url := 'https://dytegaiajlaqoypxbcpw.supabase.co/functions/v1/daily-push',
          headers := jsonb_build_object(
            'Content-Type', 'application/json',
            'x-cron-secret',
