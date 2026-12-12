@@ -1,4 +1,4 @@
-const CACHE_NAME = "munadhama-v3";
+const CACHE_NAME = "munadhama-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -9,7 +9,9 @@ const APP_SHELL = [
 
 self.addEventListener("install", event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME).then(cache => cache.addAll(
+      APP_SHELL.map(resource => new Request(resource, { cache: "reload" }))
+    ))
   );
   self.skipWaiting();
 });
@@ -30,7 +32,7 @@ self.addEventListener("fetch", event => {
   if (requestUrl.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then(async response => {
         if (response.ok && response.type === "basic") {
           await caches.open(CACHE_NAME).then(cache => cache.put(event.request, response.clone()));
