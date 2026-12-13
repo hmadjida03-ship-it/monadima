@@ -3222,19 +3222,94 @@
     let timerSeconds = 120;
     let timerInterval = null;
     let timerRunning = false;
+    let timerDeadline = null;
+    const TIMER_STATE_KEY = 'munadhama_timer_state';
+
+    function saveTimerState() {
+      try {
+        localStorage.setItem(TIMER_STATE_KEY, JSON.stringify({
+          running: timerRunning,
+          seconds: timerSeconds,
+          deadline: timerDeadline
+        }));
+      } catch (error) {
+        console.warn('تعذر حفظ حالة المؤقت', error);
+      }
+    }
+
+    function restoreTimerState() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(TIMER_STATE_KEY));
+        if (!saved) return;
+        clearInterval(timerInterval);
+        timerInterval = null;
+
+        if (saved.running && saved.deadline) {
+          timerRunning = true;
+          timerDeadline = Number(saved.deadline);
+          timerSeconds = Math.max(0, Math.ceil((timerDeadline - Date.now()) / 1000));
+          document.getElementById('timer-toggle-btn').textContent = '⏸ إيقاف';
+          updateTimerDisplay();
+          if (timerSeconds <= 0) finishTimer();
+          else startTimerInterval();
+        } else {
+          timerRunning = false;
+          timerDeadline = null;
+          timerSeconds = Math.max(1, Number(saved.seconds) || 120);
+          document.getElementById('timer-toggle-btn').textContent = '▶ مواصلة';
+          updateTimerDisplay();
+        }
+      } catch (error) {
+        console.warn('تعذر استرجاع حالة المؤقت', error);
+      }
+    }
 
     function setTimerPreset(minutes, label) {
       clearInterval(timerInterval);
       timerInterval = null;
       timerRunning = false;
+      timerDeadline = null;
       timerSeconds = minutes * 60;
       document.getElementById('timer-status-label').textContent = label;
       document.getElementById('timer-toggle-btn').textContent = '▶ ابدئي';
       updateTimerDisplay();
+      saveTimerState();
     }
 
     function updateTimerDisplay() {
       document.getElementById('timer-display').textContent = formatSecondsMMSS(timerSeconds);
+    }
+
+    function finishTimer() {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      timerRunning = false;
+      timerDeadline = null;
+      timerSeconds = 0;
+      updateTimerDisplay();
+      document.getElementById('timer-toggle-btn').textContent = '▶ ابدئي';
+      playGentleChime();
+      document.getElementById('reward-modal-text').textContent = 'كسر الجمود وبداية خفيفة.';
+      document.getElementById('reward-modal-behavior').textContent = 'الساعة الرملية';
+      openModal('reward-modal');
+      saveTimerState();
+    }
+
+    function tickTimer() {
+      if (!timerRunning || !timerDeadline) return;
+      const remaining = Math.max(0, Math.ceil((timerDeadline - Date.now()) / 1000));
+      if (remaining !== timerSeconds) {
+        timerSeconds = remaining;
+        updateTimerDisplay();
+      }
+      if (remaining <= 0) finishTimer();
+    }
+
+    function startTimerInterval() {
+      if (!timerRunning || timerInterval) return;
+      if (!timerDeadline) timerDeadline = Date.now() + timerSeconds * 1000;
+      timerInterval = setInterval(tickTimer, 250);
+      saveTimerState();
     }
 
     function toggleTimer() {
@@ -3243,30 +3318,20 @@
         clearInterval(timerInterval);
         timerInterval = null;
         timerRunning = false;
+        timerDeadline = null;
         btn.textContent = '▶ مواصلة';
+        saveTimerState();
       } else {
-        if (timerInterval) return;
+        if (timerSeconds <= 0) return;
         timerRunning = true;
         btn.textContent = '⏸ إيقاف';
-        timerInterval = setInterval(() => {
-          if (timerSeconds > 0) {
-            timerSeconds--;
-            updateTimerDisplay();
-          } else {
-            clearInterval(timerInterval);
-            timerInterval = null;
-            timerRunning = false;
-            btn.textContent = '▶ ابدئي';
-            playGentleChime();
-            document.getElementById('reward-modal-text').textContent = 'كسر الجمود وبداية خفيفة.';
-            document.getElementById('reward-modal-behavior').textContent = 'الساعة الرملية';
-            openModal('reward-modal');
-          }
-        }, 1000);
+        startTimerInterval();
       }
     }
 
     function resetTimer() { setTimerPreset(2, 'دقيقتان'); }
+    restoreTimerState();
+    window.addEventListener('pagehide', saveTimerState);
 
     function playGentleChime() {
       try {
