@@ -229,10 +229,15 @@
               class="w-full px-3.5 py-2.5 rounded-2xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-rose-300 text-xs bg-gray-50" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1">رمز الدخول</label>
-            <input type="password" id="login-code" required placeholder="الرمز..."
+            <label class="block text-xs font-bold text-gray-700 mb-1">البريد الإلكتروني</label>
+            <input type="email" id="login-email" required placeholder="name@email.com"
               class="w-full px-3.5 py-2.5 rounded-2xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-rose-300 text-xs bg-gray-50" />
           </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-gray-700 mb-1">كلمة مرور الحماية</label>
+          <input type="password" id="login-code" required minlength="6" placeholder="6 أحرف على الأقل..."
+            class="w-full px-3.5 py-2.5 rounded-2xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-rose-300 text-xs bg-gray-50" />
         </div>
 
         <div class="grid grid-cols-3 gap-2">
@@ -521,6 +526,18 @@
 
       <section class="card-surface p-4 space-y-2.5">
         <h3 class="text-sm font-extrabold">⚙️ الإعدادات والنسخة الاحتياطية</h3>
+        <div class="p-3 rounded-2xl border text-xs" style="border-color: var(--border-soft); background: var(--bg-page);">
+          <span id="cloud-backup-status" class="font-bold block">☁️ النسخة السحابية غير مفعّلة</span>
+          <span id="cloud-backup-email" class="block mt-1 text-[10px]" style="color: var(--text-muted);"></span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="saveCloudBackup()" class="py-2.5 px-3 rounded-2xl text-xs font-bold chip-soft">
+            ☁️ حفظ سحابي الآن
+          </button>
+          <button onclick="restoreCloudBackupNow()" class="py-2.5 px-3 rounded-2xl text-xs font-bold chip-soft">
+            ↩️ استعادة سحابية
+          </button>
+        </div>
         <button onclick="openThemeModal()" class="w-full py-2.5 px-4 rounded-2xl text-xs font-bold flex items-center justify-between chip-soft">
           <span>🎨 قوالب الألوان (9 قوالب)</span>
           <span>←</span>
@@ -1103,6 +1120,8 @@
     const SUPABASE_URL = 'https://dytegaiajlaqoypxbcpw.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_OQEBby4LLvty9hDUuhp2hA_MUK02rWV';
     const SUPABASE_SESSION_KEY = 'munadhama_supabase_session';
+    const CLOUD_AUTH_SESSION_KEY = 'munadhama_cloud_auth_session';
+    const CLOUD_EMAIL_KEY = 'munadhama_cloud_email';
 
     function getLocalISODate(d = new Date()) {
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1131,6 +1150,8 @@
       isLoggedIn: false,
       userName: '',
       accessCode: '',
+      backupEmail: '',
+      cloudBackupEnabled: false,
       socialStatus: 'single_working',
       selectedDomains: ['work', 'study', 'money', 'deen', 'kitchen', 'laundry', 'social', 'self'],
       transformationYear: 2026,
@@ -1181,6 +1202,7 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
       } catch (e) {}
+      queueCloudBackup();
     }
 
     function loadStateFromObject(parsed) {
@@ -1314,6 +1336,7 @@
 
       if (appState.isLoggedIn && appState.userName) {
         showMainApp();
+        restoreCloudBackupOnStartup();
       } else {
         const initialStatus = document.getElementById('login-status').value;
         onOnboardingStatusChange(initialStatus);
@@ -1363,24 +1386,48 @@
       renderOnboardingDomainsGrid();
     }
 
-    document.getElementById('login-form').addEventListener('submit', (e) => {
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = document.getElementById('login-name').value.trim();
       const code = document.getElementById('login-code').value.trim();
+      const email = document.getElementById('login-email').value.trim().toLowerCase();
       const status = document.getElementById('login-status').value;
       const year = parseInt(document.getElementById('login-year').value, 10) || 2026;
 
-      if (!name || !code) return;
+      if (!name || !code || !email) return;
+
+      const submitButton = e.currentTarget.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      submitButton.textContent = 'جارٍ ربط النسخة السحابية...';
+
+      let cloudRestored = false;
+      try {
+        const cloudSession = await authenticateCloudAccount(email, code);
+        appState.backupEmail = email;
+        appState.cloudBackupEnabled = true;
+        localStorage.setItem(CLOUD_EMAIL_KEY, email);
+        localStorage.setItem(CLOUD_AUTH_SESSION_KEY, JSON.stringify(cloudSession));
+        cloudRestored = await restoreCloudBackup(cloudSession.access_token);
+      } catch (error) {
+        console.warn('تعذر تفعيل النسخة السحابية', error);
+        showToast('⚠️ لم يتم الربط بالسحابة، سيبقى الحفظ على هذا الجهاز');
+      }
 
       appState.isLoggedIn = true;
-      appState.userName = name;
-      appState.accessCode = code;
-      appState.socialStatus = status;
-      appState.selectedDomains = tempOnboardingDomains.length > 0 ? [...tempOnboardingDomains] : getDefaultDomainsForStatus(status);
-      appState.transformationYear = year;
-      appState.lastActiveDate = getLocalISODate();
+      if (!cloudRestored) {
+        appState.userName = name;
+        appState.backupEmail = email;
+        appState.socialStatus = status;
+        appState.selectedDomains = tempOnboardingDomains.length > 0 ? [...tempOnboardingDomains] : getDefaultDomainsForStatus(status);
+        appState.transformationYear = year;
+        appState.lastActiveDate = getLocalISODate();
+      } else {
+        appState.isLoggedIn = true;
+        appState.userName = appState.userName || name;
+        appState.backupEmail = email;
+      }
 
-      if (appState.todayTasks.length === 0) {
+      if (!cloudRestored && appState.todayTasks.length === 0) {
         const firstDom = appState.selectedDomains[0] || 'self';
         const firstItem = (appState.customBank[firstDom] || appState.customBank.self)[0];
         if (firstItem) {
@@ -1400,6 +1447,8 @@
 
       saveState();
       showMainApp();
+      submitButton.disabled = false;
+      submitButton.textContent = 'دخول وحفظ ✨';
     });
 
     function logoutUser() {
@@ -1424,6 +1473,7 @@
       renderReminders();
       renderDailyNotificationSettings();
       renderTaskTimer();
+      renderCloudBackupStatus();
       checkDueReviewsBanner();
       startTaskTimerTicker();
       checkReminderNotifications();
@@ -3488,6 +3538,187 @@
       status.textContent = appState.notificationsEnabled
         ? `مفعّل كل يوم على ${appState.notificationTime || '09:00'}`
         : 'اختاري وقتاً يصلك فيه تذكير يومي.';
+    }
+
+    async function authenticateCloudAccount(email, password) {
+      const headers = {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        'Content-Type': 'application/json'
+      };
+      let response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ email, password })
+      });
+      let result = await readSupabaseJson(response);
+
+      if (!response.ok) {
+        response = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ email, password, data: { app: 'munadhama' } })
+        });
+        result = await readSupabaseJson(response);
+        if (!response.ok) {
+          throw new Error(result.msg || result.message || 'تعذر إنشاء حساب الحفظ السحابي');
+        }
+      }
+
+      if (!result.access_token || !result.refresh_token) {
+        throw new Error('راجعي بريدك الإلكتروني لتأكيد الحساب، ثم حاولي الدخول مجدداً');
+      }
+      return {
+        access_token: result.access_token,
+        refresh_token: result.refresh_token,
+        expires_at: result.expires_at || Math.floor(Date.now() / 1000) + (result.expires_in || 3600),
+        user_id: result.user?.id || null,
+        email
+      };
+    }
+
+    async function getCloudAuthSession() {
+      let session = null;
+      try {
+        session = JSON.parse(localStorage.getItem(CLOUD_AUTH_SESSION_KEY) || 'null');
+      } catch {
+        localStorage.removeItem(CLOUD_AUTH_SESSION_KEY);
+      }
+      if (!session?.refresh_token) return null;
+      if (session.access_token && session.expires_at * 1000 > Date.now() + 60000) return session;
+
+      const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ refresh_token: session.refresh_token })
+      });
+      const result = await readSupabaseJson(response);
+      if (!response.ok || !result.access_token || !result.refresh_token) return null;
+      const refreshed = {
+        access_token: result.access_token,
+        refresh_token: result.refresh_token,
+        expires_at: result.expires_at || Math.floor(Date.now() / 1000) + (result.expires_in || 3600),
+        user_id: result.user?.id || session.user_id || null,
+        email: session.email || localStorage.getItem(CLOUD_EMAIL_KEY)
+      };
+      localStorage.setItem(CLOUD_AUTH_SESSION_KEY, JSON.stringify(refreshed));
+      return refreshed;
+    }
+
+    async function restoreCloudBackup(accessToken) {
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/user_backups?select=backup_data&limit=1`, {
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${accessToken}`
+        }
+      });
+      if (!response.ok) {
+        const error = await readSupabaseJson(response);
+        throw new Error(error.message || 'تعذر استرجاع النسخة السحابية');
+      }
+      const rows = await readSupabaseJson(response);
+      if (!Array.isArray(rows) || !rows[0]?.backup_data) return false;
+      loadStateFromObject(rows[0].backup_data);
+      appState.cloudBackupEnabled = true;
+      appState.backupEmail = localStorage.getItem(CLOUD_EMAIL_KEY) || appState.backupEmail;
+      saveStateWithoutCloud();
+      return true;
+    }
+
+    function saveStateWithoutCloud() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (error) {
+        console.warn('تعذر الحفظ المحلي', error);
+      }
+    }
+
+    let cloudBackupTimer = null;
+    function queueCloudBackup() {
+      if (!appState.cloudBackupEnabled) return;
+      if (cloudBackupTimer) clearTimeout(cloudBackupTimer);
+      cloudBackupTimer = setTimeout(saveCloudBackup, 1500);
+    }
+
+    async function saveCloudBackup() {
+      if (!appState.cloudBackupEnabled) return;
+      const session = await getCloudAuthSession();
+      if (!session) return;
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/user_backups?on_conflict=user_id`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify({
+          user_id: session.user_id,
+          backup_data: appState,
+          updated_at: new Date().toISOString()
+        })
+      });
+      if (!response.ok) {
+        const error = await readSupabaseJson(response);
+        console.warn('تعذر رفع النسخة السحابية', error.message || error);
+        showToast('⚠️ تعذر حفظ النسخة السحابية');
+        return;
+      }
+      renderCloudBackupStatus();
+      showToast('☁️ تم حفظ النسخة السحابية');
+    }
+
+    async function restoreCloudBackupOnStartup() {
+      if (!appState.isLoggedIn || !appState.backupEmail) return;
+      const session = await getCloudAuthSession();
+      if (!session) return;
+      try {
+        await restoreCloudBackup(session.access_token);
+      } catch (error) {
+        console.warn('تعذر استرجاع النسخة السحابية عند التشغيل', error);
+      }
+    }
+
+    function renderCloudBackupStatus() {
+      const status = document.getElementById('cloud-backup-status');
+      const email = document.getElementById('cloud-backup-email');
+      if (!status || !email) return;
+      if (appState.cloudBackupEnabled) {
+        status.textContent = '☁️ النسخة السحابية مفعّلة';
+        email.textContent = appState.backupEmail
+          ? `الحساب: ${appState.backupEmail}`
+          : 'يتم الحفظ على حسابك';
+      } else {
+        status.textContent = '☁️ النسخة السحابية غير مفعّلة';
+        email.textContent = 'سجّلي بريدًا وكلمة مرور لحفظ نسخة آمنة';
+      }
+    }
+
+    async function restoreCloudBackupNow() {
+      if (!appState.cloudBackupEnabled) {
+        showToast('⚠️ فعّلي النسخة السحابية أولاً');
+        return;
+      }
+      const session = await getCloudAuthSession();
+      if (!session) {
+        showToast('⚠️ انتهت جلسة الحفظ، سجّلي الدخول مجدداً');
+        return;
+      }
+      try {
+        const restored = await restoreCloudBackup(session.access_token);
+        if (!restored) {
+          showToast('⚠️ لا توجد نسخة سحابية محفوظة بعد');
+          return;
+        }
+        processDailyRollover();
+        applySavedAppearance();
+        showMainApp();
+        showToast('☁️ تم استرجاع النسخة السحابية');
+      } catch (error) {
+        showToast(`⚠️ ${error.message}`);
+      }
     }
 
     async function getSupabaseAnonymousSession() {

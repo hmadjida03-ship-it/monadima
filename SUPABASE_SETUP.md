@@ -5,6 +5,7 @@
 ## إعداد مشروع Supabase
 
 1. من **Authentication → Sign In / Providers** فعّلوا **Anonymous Sign-Ins**.
+   وكذلك فعّلوا **Email** و**Enable email/password sign-in** لحفظ النسخ السحابية.
 2. ثبّتوا Supabase CLI، ثم سجّلوا الدخول واربطوا المشروع:
 
    ```sh
