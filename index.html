@@ -1346,6 +1346,9 @@
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) checkReminderNotifications();
       });
+
+      history.replaceState({ munadhama: true, tab: 'today' }, '', location.href);
+      history.pushState({ munadhama: true, tab: 'today' }, '', location.href);
     });
 
     function onOnboardingStatusChange(status) {
@@ -4269,16 +4272,43 @@
       window.print();
     }
 
-    function switchTab(tabName) {
+    let currentAppTab = 'today';
+    const openModalStack = [];
+
+    function switchTab(tabName, fromHistory = false) {
+      if (!['today', 'domains', 'rest', 'reports'].includes(tabName)) tabName = 'today';
       ['today', 'domains', 'rest', 'reports'].forEach(t => {
         document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tabName);
         document.getElementById(`nav-${t}`).classList.toggle('active', t === tabName);
       });
+      currentAppTab = tabName;
+      if (!fromHistory) {
+        history.pushState({ munadhama: true, tab: tabName }, '', location.href);
+      }
       if (tabName === 'reports') renderReports();
     }
 
-    function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
-    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+    function openModal(id) {
+      document.getElementById(id).classList.remove('hidden');
+      if (!openModalStack.includes(id)) openModalStack.push(id);
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+      const index = openModalStack.indexOf(id);
+      if (index >= 0) openModalStack.splice(index, 1);
+    }
+
+    window.addEventListener('popstate', (event) => {
+      if (openModalStack.length > 0) {
+        const topModal = openModalStack.pop();
+        document.getElementById(topModal)?.classList.add('hidden');
+      }
+
+      const nextTab = event.state?.munadhama ? (event.state.tab || 'today') : 'today';
+      switchTab(nextTab, true);
+      history.pushState({ munadhama: true, tab: nextTab }, '', location.href);
+    });
     function openThemeModal() { openModal('theme-modal'); }
 
     function showToast(message) {
