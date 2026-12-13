@@ -98,9 +98,9 @@ Deno.serve(async request => {
             keys: { p256dh: subscription.p256dh, auth: subscription.auth }
           },
           JSON.stringify({
-            title: "منظّمة 🌸",
-            body: "حان وقت تذكيرك اليومي. خطوة صغيرة تكفي!",
-            url: "./"
+            title: subscription.title || "منظّمة 🌸",
+            body: subscription.body || "حان وقت تذكيرك اليومي. خطوة صغيرة تكفي!",
+            url: subscription.url || "./"
           })
         );
         return { sent: true };
