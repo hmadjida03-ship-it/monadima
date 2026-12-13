@@ -2,6 +2,8 @@ alter table public.push_subscriptions
   add column if not exists reminders jsonb not null default '[]'::jsonb,
   add column if not exists reminder_notifications jsonb not null default '[]'::jsonb;
 
+drop function if exists public.claim_due_push_notifications();
+
 create or replace function public.claim_due_push_notifications()
 returns table (
   endpoint text,
