@@ -1,9 +1,12 @@
-const CACHE_NAME = "munadhama-v4";
+const CACHE_NAME = "munadhama-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./app.css",
   "./manifest.webmanifest",
+  "./icon-180.png",
+  "./icon-192.png",
+  "./icon-512.png",
   "./icon.svg"
 ];
 
