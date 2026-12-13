@@ -1169,6 +1169,7 @@
         incomes: [{ id: 1, source: 'الراتب الشهري', amount: 50000 }],
         expenses: { kitchen: 15000, bills: 4000, transport: 3000, family: 0, self: 3000, other: 0 },
         savingsGoal: { title: 'صندوق الطوارئ والأمان', target: 100000, current: 25000 },
+        savingsGoals: [{ id: 1, title: 'صندوق الطوارئ والأمان', target: 100000, current: 25000 }],
         debts: []
       },
       cycleData: { lastStartDate: '', cycleLength: 28 }
@@ -1189,12 +1190,16 @@
             ...parsed.moneyData,
             expenses: { ...mergedMoney.expenses, ...(parsed.moneyData.expenses || {}) },
             savingsGoal: { ...mergedMoney.savingsGoal, ...(parsed.moneyData.savingsGoal || {}) },
+            savingsGoals: Array.isArray(parsed.moneyData.savingsGoals)
+              ? parsed.moneyData.savingsGoals
+              : (parsed.moneyData.savingsGoal ? [{ id: 1, ...parsed.moneyData.savingsGoal }] : mergedMoney.savingsGoals),
             debts: parsed.moneyData.debts || []
           };
         } else {
           mergedMoney.incomes = [{ id: 1, source: 'المدخول العام', amount: Number(parsed.moneyData.income) || 0 }];
           mergedMoney.expenses.other = Number(parsed.moneyData.expenses) || 0;
           mergedMoney.savingsGoal.current = Number(parsed.moneyData.savings) || 0;
+          mergedMoney.savingsGoals = [{ id: 1, ...mergedMoney.savingsGoal }];
           if (Number(parsed.moneyData.debts) > 0) {
             mergedMoney.debts = [{ id: 1, person: 'دين مسجل', type: 'owe', amount: Number(parsed.moneyData.debts), paid: false }];
           }
@@ -2163,12 +2168,31 @@
       showToast('🗑️ تم الحذف');
     }
 
+    function getSavingsGoals() {
+      const m = appState.moneyData;
+      if (!Array.isArray(m.savingsGoals) || m.savingsGoals.length === 0) {
+        if (m.savingsGoal) return [{ id: 1, ...m.savingsGoal }];
+        return [];
+      }
+      return m.savingsGoals;
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
     function computeMoneyTotals() {
       const m = appState.moneyData;
       const totalIncome = (m.incomes || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
       const totalExpenses = Object.values(m.expenses || {}).reduce((s, v) => s + (Number(v) || 0), 0);
-      const savingsCurrent = Number((m.savingsGoal && m.savingsGoal.current) || 0);
-      const savingsTarget = Math.max(1, Number((m.savingsGoal && m.savingsGoal.target) || 1));
+      const savingsGoals = getSavingsGoals();
+      const savingsCurrent = savingsGoals.reduce((s, g) => s + (Number(g.current) || 0), 0);
+      const savingsTarget = savingsGoals.reduce((s, g) => s + (Number(g.target) || 0), 0) || 1;
       const unpaidOwe = (m.debts || []).filter(d => d.type !== 'owed_to_me' && !d.paid).reduce((s, d) => s + (Number(d.amount) || 0), 0);
       const unpaidOwedToMe = (m.debts || []).filter(d => d.type === 'owed_to_me' && !d.paid).reduce((s, d) => s + (Number(d.amount) || 0), 0);
       const remaining = totalIncome - totalExpenses - unpaidOwe;
@@ -2525,6 +2549,8 @@
     }
 
     let activeMoneySub = 'income';
+    let editingSavingsId = null;
+    let editingDebtId = null;
 
     function openMoneySubModal(type) {
       activeMoneySub = type;
@@ -2569,18 +2595,35 @@
       } else if (activeMoneySub === 'expenses') {
         titleEl.textContent = '🛒 المصاريف بتقسيماتها';
         const totalExp = Object.values(m.expenses || {}).reduce((s, v) => s + (Number(v) || 0), 0);
+        const fixedKeys = new Set(EXPENSE_CATEGORIES.map(c => c.key));
+        const customCategories = Object.keys(m.expenses || {})
+          .filter(key => !fixedKeys.has(key))
+          .map(key => ({ key, label: m.expenseLabels && m.expenseLabels[key] ? escapeHtml(m.expenseLabels[key]) : '📦 تصنيف آخر' }));
+        const allCategories = [
+          ...EXPENSE_CATEGORIES,
+          ...customCategories
+        ];
         bodyEl.innerHTML = `
           <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex justify-between items-center">
             <span class="text-xs font-bold text-amber-900">إجمالي المصاريف:</span>
             <span id="exp-modal-total" class="text-base font-black text-amber-700">${totalExp.toLocaleString('ar-DZ')} دج</span>
           </div>
+          <form onsubmit="addExpenseCategory(event)" class="flex gap-2 bg-gray-50 p-3 rounded-2xl border">
+            <input type="text" id="exp-category-name" required placeholder="تصنيف جديد (مثلاً: صالون)"
+              class="flex-1 px-3 py-2 rounded-xl border text-xs bg-white" />
+            <button type="submit" class="px-3 py-2 btn-primary text-xs">+ تصنيف</button>
+          </form>
           <form onsubmit="saveExpensesModal(event)" class="space-y-2.5">
-            ${EXPENSE_CATEGORIES.map(cat => `
+            ${allCategories.map(cat => `
               <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border bg-gray-50">
-                <label class="text-xs font-bold text-gray-800">${cat.label}</label>
-                <input type="number" min="0" id="exp-input-${cat.key}" value="${Number((m.expenses && m.expenses[cat.key]) || 0)}"
-                  oninput="previewExpensesTotal()"
-                  class="w-28 px-2.5 py-1.5 rounded-xl border bg-white text-xs font-black text-left" dir="ltr" />
+                <label class="text-xs font-bold text-gray-800 flex-1">${cat.label}</label>
+                <div class="flex items-center gap-1">
+                  <input type="number" min="0" id="exp-input-${cat.key}" value="${Number((m.expenses && m.expenses[cat.key]) || 0)}"
+                    oninput="previewExpensesTotal()"
+                    class="w-24 px-2 py-1.5 rounded-xl border bg-white text-xs font-black text-left" dir="ltr" />
+                  <button type="button" onclick="deleteExpenseCategory('${cat.key}')" title="حذف أو تصفير التصنيف"
+                    class="w-8 h-8 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50">🗑️</button>
+                </div>
               </div>
             `).join('')}
             <button type="submit" class="w-full py-2.5 btn-primary text-xs">حفظ المصاريف ✓</button>
@@ -2588,58 +2631,75 @@
         `;
       } else if (activeMoneySub === 'savings') {
         titleEl.textContent = '🏦 الادخار وهدفه';
-        const sg = m.savingsGoal || { title: '', target: 0, current: 0 };
-        const pct = sg.target > 0 ? Math.min(100, Math.round((sg.current / sg.target) * 100)) : 0;
+        const goals = getSavingsGoals();
+        const editing = goals.find(g => g.id === editingSavingsId);
         bodyEl.innerHTML = `
-          <div class="p-3 rounded-2xl bg-purple-50 border border-purple-200 space-y-1.5">
-            <div class="flex justify-between text-xs font-bold text-purple-900">
-              <span>${sg.title || 'هدف الادخار'}</span>
-              <span>${pct}%</span>
-            </div>
-            <div class="w-full h-2.5 rounded-full bg-white overflow-hidden">
-              <div style="width: ${pct}%; background: #7C3AED;" class="h-full"></div>
-            </div>
-            <div class="text-[11px] text-purple-800 font-bold">
-              الحاضر: ${Number(sg.current).toLocaleString('ar-DZ')} دج / الهدف: ${Number(sg.target).toLocaleString('ar-DZ')} دج
-            </div>
-          </div>
-          <form onsubmit="saveSavingsModal(event)" class="space-y-2.5 bg-gray-50 p-3 rounded-2xl border">
+          <form onsubmit="saveSavingsModal(event)" id="savings-form" class="space-y-2.5 bg-gray-50 p-3 rounded-2xl border">
             <div>
               <label class="text-xs font-bold text-gray-700 block mb-1">وشنو هو هدف الادخار؟</label>
-              <input type="text" id="sav-title" required value="${sg.title || ''}" placeholder="مثلاً: شراء ذهب، طوارئ، عمرة..."
+              <input type="text" id="sav-title" required value="${editing ? escapeHtml(editing.title) : ''}" placeholder="مثلاً: شراء ذهب، طوارئ، عمرة..."
                 class="w-full px-3 py-2 rounded-xl border bg-white text-xs" />
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="text-xs font-bold text-gray-700 block mb-1">المبلغ المستهدف</label>
-                <input type="number" id="sav-target" required min="1" value="${sg.target || 0}"
+                <input type="number" id="sav-target" required min="1" value="${editing ? editing.target : ''}"
                   class="w-full px-3 py-2 rounded-xl border bg-white text-xs font-bold" />
               </div>
               <div>
                 <label class="text-xs font-bold text-gray-700 block mb-1">الموجود حالياً</label>
-                <input type="number" id="sav-current" required min="0" value="${sg.current || 0}"
+                <input type="number" id="sav-current" required min="0" value="${editing ? editing.current : 0}"
                   class="w-full px-3 py-2 rounded-xl border bg-white text-xs font-bold" />
               </div>
             </div>
-            <button type="submit" class="w-full py-2.5 btn-primary text-xs">حفظ الادخار ✓</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="submit" class="py-2.5 btn-primary text-xs">${editing ? 'حفظ التعديل ✓' : '+ إضافة هدف'}</button>
+              ${editing ? '<button type="button" onclick="cancelSavingsEdit()" class="py-2.5 rounded-xl border text-xs font-bold bg-white">إلغاء</button>' : ''}
+            </div>
           </form>
+          <div class="space-y-2">
+            ${goals.map(g => {
+              const pct = g.target > 0 ? Math.min(100, Math.round((Number(g.current) / Number(g.target)) * 100)) : 0;
+              return `
+                <div class="p-3 rounded-2xl bg-purple-50 border border-purple-200 space-y-1.5">
+                  <div class="flex justify-between items-center gap-2">
+                    <div class="text-xs font-black text-purple-900">${escapeHtml(g.title || 'هدف الادخار')}</div>
+                    <div class="flex gap-1">
+                      <button type="button" onclick="editSavingsGoal(${g.id})" class="px-2 py-1 rounded-lg bg-white text-[10px] font-bold">✏️ تعديل</button>
+                      <button type="button" onclick="deleteSavingsGoal(${g.id})" class="px-2 py-1 rounded-lg bg-white text-[10px] text-red-600">🗑️ حذف</button>
+                    </div>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-white overflow-hidden">
+                    <div style="width: ${pct}%; background: #7C3AED;" class="h-full"></div>
+                  </div>
+                  <div class="text-[11px] text-purple-800 font-bold flex justify-between">
+                    <span>${Number(g.current).toLocaleString('ar-DZ')} دج</span>
+                    <span>${pct}% / ${Number(g.target).toLocaleString('ar-DZ')} دج</span>
+                  </div>
+                </div>`;
+            }).join('') || '<p class="text-xs text-center text-gray-400 py-3">لا توجد أهداف ادخار مسجلة.</p>'}
+          </div>
         `;
       } else if (activeMoneySub === 'debts') {
         titleEl.textContent = '💳 سجل الديون والأشخاص';
         const debts = m.debts || [];
+        const editing = debts.find(d => d.id === editingDebtId);
         bodyEl.innerHTML = `
           <form onsubmit="addDebtEntry(event)" class="space-y-2 bg-gray-50 p-3 rounded-2xl border">
-            <input type="text" id="debt-person" required placeholder="الاسم (مثلاً: سارة / عمي أحمد / الحانوت)"
+            <input type="text" id="debt-person" required value="${editing ? escapeHtml(editing.person) : ''}" placeholder="الاسم (مثلاً: سارة / عمي أحمد / الحانوت)"
               class="w-full px-3 py-2 rounded-xl border text-xs bg-white" />
             <div class="grid grid-cols-2 gap-2">
               <select id="debt-type" class="px-2.5 py-2 rounded-xl border text-xs font-bold bg-white">
-                <option value="owe">📤 عليّ دين (نسلكو)</option>
-                <option value="owed_to_me">📥 لي عند الناس</option>
+                <option value="owe" ${editing && editing.type !== 'owed_to_me' ? 'selected' : ''}>📤 عليّ دين (نسلكو)</option>
+                <option value="owed_to_me" ${editing && editing.type === 'owed_to_me' ? 'selected' : ''}>📥 لي عند الناس</option>
               </select>
-              <input type="number" id="debt-amount" required min="1" placeholder="المبلغ (دج)"
+              <input type="number" id="debt-amount" required min="1" value="${editing ? editing.amount : ''}" placeholder="المبلغ (دج)"
                 class="px-3 py-2 rounded-xl border text-xs bg-white font-bold" />
             </div>
-            <button type="submit" class="w-full py-2 btn-primary text-xs">+ إضافة للسجل</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="submit" class="py-2 btn-primary text-xs">${editing ? 'حفظ التعديل ✓' : '+ إضافة للسجل'}</button>
+              ${editing ? '<button type="button" onclick="cancelDebtEdit()" class="py-2 rounded-xl border text-xs font-bold bg-white">إلغاء</button>' : ''}
+            </div>
           </form>
 
           <div class="space-y-2">
@@ -2647,13 +2707,15 @@
               <div class="p-2.5 rounded-xl border ${d.paid ? 'bg-emerald-50/60 border-emerald-200 opacity-80' : 'bg-white'} flex items-center justify-between gap-2">
                 <div>
                   <div class="text-xs font-extrabold ${d.paid ? 'line-through text-gray-500' : 'text-gray-900'}">
-                    ${d.person} <span class="text-[10px] font-bold text-gray-500">(${d.type === 'owed_to_me' ? 'لي عندو' : 'نسلكلو'})</span>
+                    ${escapeHtml(d.person)} <span class="text-[10px] font-bold text-gray-500">(${d.type === 'owed_to_me' ? 'لي عندو' : 'نسلكلو'})</span>
                   </div>
                   <div class="text-xs font-black ${d.type === 'owed_to_me' ? 'text-emerald-700' : 'text-rose-700'}">
                     ${Number(d.amount).toLocaleString('ar-DZ')} دج
                   </div>
                 </div>
                 <div class="flex items-center gap-1">
+                  <button onclick="editDebtEntry(${d.id})"
+                    class="px-2 py-1 rounded-lg text-[10px] font-extrabold bg-white border">✏️ تعديل</button>
                   <button onclick="toggleDebtPaid(${d.id})"
                     class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${d.paid ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}">
                     ${d.paid ? 'سلك ✓' : 'مازال'}
@@ -2691,8 +2753,44 @@
         const el = document.getElementById(`exp-input-${c.key}`);
         if (el) sum += Number(el.value) || 0;
       });
+      Object.keys(appState.moneyData.expenses || {}).forEach(key => {
+        if (!EXPENSE_CATEGORIES.some(c => c.key === key)) {
+          const el = document.getElementById(`exp-input-${key}`);
+          if (el) sum += Number(el.value) || 0;
+        }
+      });
       const totEl = document.getElementById('exp-modal-total');
       if (totEl) totEl.textContent = `${sum.toLocaleString('ar-DZ')} دج`;
+    }
+
+    function addExpenseCategory(e) {
+      e.preventDefault();
+      const name = document.getElementById('exp-category-name').value.trim();
+      if (!name) return;
+      const key = `custom_${Date.now()}`;
+      appState.moneyData.expenses = appState.moneyData.expenses || {};
+      appState.moneyData.expenseLabels = appState.moneyData.expenseLabels || {};
+      appState.moneyData.expenses[key] = 0;
+      appState.moneyData.expenseLabels[key] = name;
+      saveState();
+      renderMoneySubModal();
+    }
+
+    function deleteExpenseCategory(key) {
+      if (EXPENSE_CATEGORIES.some(c => c.key === key)) {
+        appState.moneyData.expenses[key] = 0;
+        const input = document.getElementById(`exp-input-${key}`);
+        if (input) input.value = '0';
+        previewExpensesTotal();
+        saveState();
+        renderSpecializedDomainWidget('money');
+      } else {
+        delete appState.moneyData.expenses[key];
+        if (appState.moneyData.expenseLabels) delete appState.moneyData.expenseLabels[key];
+        saveState();
+        renderMoneySubModal();
+        renderSpecializedDomainWidget('money');
+      }
     }
 
     function saveExpensesModal(e) {
@@ -2700,6 +2798,12 @@
       EXPENSE_CATEGORIES.forEach(c => {
         const el = document.getElementById(`exp-input-${c.key}`);
         if (el) appState.moneyData.expenses[c.key] = Math.max(0, Number(el.value) || 0);
+      });
+      Object.keys(appState.moneyData.expenses || {}).forEach(key => {
+        if (!EXPENSE_CATEGORIES.some(c => c.key === key)) {
+          const el = document.getElementById(`exp-input-${key}`);
+          if (el) appState.moneyData.expenses[key] = Math.max(0, Number(el.value) || 0);
+        }
       });
       saveState();
       renderSpecializedDomainWidget('money');
@@ -2709,15 +2813,49 @@
 
     function saveSavingsModal(e) {
       e.preventDefault();
-      appState.moneyData.savingsGoal = {
+      const goal = {
         title: document.getElementById('sav-title').value.trim(),
         target: Math.max(1, Number(document.getElementById('sav-target').value) || 1),
         current: Math.max(0, Number(document.getElementById('sav-current').value) || 0)
       };
+      if (!goal.title) return;
+      const goals = getSavingsGoals().map(g => ({ ...g }));
+      if (editingSavingsId !== null) {
+        const index = goals.findIndex(g => g.id === editingSavingsId);
+        if (index >= 0) goals[index] = { ...goals[index], ...goal };
+      } else {
+        goals.unshift({ id: Date.now(), ...goal });
+      }
+      appState.moneyData.savingsGoals = goals;
+      appState.moneyData.savingsGoal = goals[0] ? { title: goals[0].title, target: goals[0].target, current: goals[0].current } : { title: '', target: 0, current: 0 };
+      const wasEditing = editingSavingsId !== null;
+      editingSavingsId = null;
       saveState();
       renderSpecializedDomainWidget('money');
-      closeModal('money-sub-modal');
-      showToast('✓ تم تحديث الادخار');
+      renderMoneySubModal();
+      showToast(wasEditing ? '✓ تم تحديث الادخار' : '✓ تم حفظ الادخار');
+    }
+
+    function editSavingsGoal(id) {
+      editingSavingsId = id;
+      renderMoneySubModal();
+    }
+
+    function cancelSavingsEdit() {
+      editingSavingsId = null;
+      renderMoneySubModal();
+    }
+
+    function deleteSavingsGoal(id) {
+      appState.moneyData.savingsGoals = getSavingsGoals().filter(g => g.id !== id);
+      if (editingSavingsId === id) editingSavingsId = null;
+      const goals = appState.moneyData.savingsGoals;
+      appState.moneyData.savingsGoal = goals[0]
+        ? { title: goals[0].title, target: goals[0].target, current: goals[0].current }
+        : { title: '', target: 0, current: 0 };
+      saveState();
+      renderMoneySubModal();
+      renderSpecializedDomainWidget('money');
     }
 
     function addDebtEntry(e) {
@@ -2726,10 +2864,26 @@
       const type = document.getElementById('debt-type').value;
       const amount = Number(document.getElementById('debt-amount').value) || 0;
       if (!person || amount <= 0) return;
-      appState.moneyData.debts.unshift({ id: Date.now(), person, type, amount, paid: false });
+      if (editingDebtId !== null) {
+        const debt = appState.moneyData.debts.find(d => d.id === editingDebtId);
+        if (debt) Object.assign(debt, { person, type, amount });
+        editingDebtId = null;
+      } else {
+        appState.moneyData.debts.unshift({ id: Date.now(), person, type, amount, paid: false });
+      }
       saveState();
       renderMoneySubModal();
       renderSpecializedDomainWidget('money');
+    }
+
+    function editDebtEntry(id) {
+      editingDebtId = id;
+      renderMoneySubModal();
+    }
+
+    function cancelDebtEdit() {
+      editingDebtId = null;
+      renderMoneySubModal();
     }
 
     function toggleDebtPaid(id) {
@@ -2742,6 +2896,7 @@
 
     function deleteDebtEntry(id) {
       appState.moneyData.debts = appState.moneyData.debts.filter(x => x.id !== id);
+      if (editingDebtId === id) editingDebtId = null;
       saveState();
       renderMoneySubModal();
       renderSpecializedDomainWidget('money');
