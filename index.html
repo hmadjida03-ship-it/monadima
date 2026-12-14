@@ -1122,6 +1122,7 @@
     const SUPABASE_SESSION_KEY = 'munadhama_supabase_session';
     const CLOUD_AUTH_SESSION_KEY = 'munadhama_cloud_auth_session';
     const CLOUD_EMAIL_KEY = 'munadhama_cloud_email';
+    let cloudBackupStatusMessage = '';
 
     function getLocalISODate(d = new Date()) {
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -3622,11 +3623,17 @@
         throw new Error(error.message || 'تعذر استرجاع النسخة السحابية');
       }
       const rows = await readSupabaseJson(response);
-      if (!Array.isArray(rows) || !rows[0]?.backup_data) return false;
+      if (!Array.isArray(rows) || !rows[0]?.backup_data) {
+        cloudBackupStatusMessage = 'لم يتم العثور على نسخة سحابية بعد';
+        renderCloudBackupStatus();
+        return false;
+      }
       loadStateFromObject(rows[0].backup_data);
       appState.cloudBackupEnabled = true;
       appState.backupEmail = localStorage.getItem(CLOUD_EMAIL_KEY) || appState.backupEmail;
       saveStateWithoutCloud();
+      cloudBackupStatusMessage = 'تم استرجاع النسخة السحابية';
+      renderCloudBackupStatus();
       return true;
     }
 
@@ -3647,40 +3654,55 @@
 
     async function saveCloudBackup() {
       if (!appState.cloudBackupEnabled) return;
-      const session = await getCloudAuthSession();
-      if (!session) return;
-      const response = await fetch(`${SUPABASE_URL}/rest/v1/user_backups?on_conflict=user_id`, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates,return=minimal'
-        },
-        body: JSON.stringify({
-          user_id: session.user_id,
-          backup_data: appState,
-          updated_at: new Date().toISOString()
-        })
-      });
-      if (!response.ok) {
-        const error = await readSupabaseJson(response);
-        console.warn('تعذر رفع النسخة السحابية', error.message || error);
-        showToast('⚠️ تعذر حفظ النسخة السحابية');
-        return;
+      try {
+        const session = await getCloudAuthSession();
+        if (!session) throw new Error('انتهت جلسة السحابة؛ سجّلي الدخول مجدداً');
+        const response = await fetch(`${SUPABASE_URL}/rest/v1/user_backups?on_conflict=user_id`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_PUBLISHABLE_KEY,
+            Authorization: `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal'
+          },
+          body: JSON.stringify({
+            user_id: session.user_id,
+            backup_data: appState,
+            updated_at: new Date().toISOString()
+          })
+        });
+        if (!response.ok) {
+          const error = await readSupabaseJson(response);
+          throw new Error(error.message || 'تعذر رفع النسخة السحابية');
+        }
+        cloudBackupStatusMessage = `آخر حفظ سحابي: ${new Date().toLocaleString('ar')}`;
+        renderCloudBackupStatus();
+        showToast('☁️ تم حفظ النسخة السحابية');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+        console.warn('تعذر رفع النسخة السحابية', message);
+        cloudBackupStatusMessage = `فشل آخر حفظ: ${message}`;
+        renderCloudBackupStatus();
+        showToast(`⚠️ تعذر حفظ النسخة السحابية: ${message}`);
       }
-      renderCloudBackupStatus();
-      showToast('☁️ تم حفظ النسخة السحابية');
     }
 
     async function restoreCloudBackupOnStartup() {
       if (!appState.isLoggedIn || !appState.backupEmail) return;
-      const session = await getCloudAuthSession();
-      if (!session) return;
       try {
-        await restoreCloudBackup(session.access_token);
+        const session = await getCloudAuthSession();
+        if (!session) throw new Error('انتهت جلسة السحابة؛ سجّلي الدخول مجدداً');
+        const restored = await restoreCloudBackup(session.access_token);
+        if (restored) {
+          processDailyRollover();
+          applySavedAppearance();
+          showMainApp();
+        }
       } catch (error) {
-        console.warn('تعذر استرجاع النسخة السحابية عند التشغيل', error);
+        const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+        console.warn('تعذر استرجاع النسخة السحابية عند التشغيل', message);
+        cloudBackupStatusMessage = `تعذر الاسترجاع: ${message}`;
+        renderCloudBackupStatus();
       }
     }
 
@@ -3688,11 +3710,13 @@
       const status = document.getElementById('cloud-backup-status');
       const email = document.getElementById('cloud-backup-email');
       if (!status || !email) return;
+      email.style.whiteSpace = 'pre-line';
       if (appState.cloudBackupEnabled) {
         status.textContent = '☁️ النسخة السحابية مفعّلة';
         email.textContent = appState.backupEmail
           ? `الحساب: ${appState.backupEmail}`
           : 'يتم الحفظ على حسابك';
+        if (cloudBackupStatusMessage) email.textContent += `\n${cloudBackupStatusMessage}`;
       } else {
         status.textContent = '☁️ النسخة السحابية غير مفعّلة';
         email.textContent = 'سجّلي بريدًا وكلمة مرور لحفظ نسخة آمنة';
